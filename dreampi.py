@@ -552,7 +552,9 @@ def autoconfigure_ppp(device, speed):
 
     PEERS_TEMPLATE = "{device}\n" "{device_speed}\n" "{this_ip}:{dc_ip}\n" "auth\n"
 
-    OPTIONS_TEMPLATE = "debug\n" "ms-dns {this_ip}\n" "proxyarp\n" "ktune\n" "noccp\n"
+    # nocrtscts: USB (cdc_acm) modems mishandle RTS/CTS flow control, which
+    # garbles the received PPP stream so LCP never completes. Disable it.
+    OPTIONS_TEMPLATE = "debug\n" "ms-dns {this_ip}\n" "proxyarp\n" "ktune\n" "noccp\n" "nocrtscts\n"
 
     PAP_SECRETS_TEMPLATE = "# Modded from dreampi.py\n" "# INBOUND connections\n" '*       *       ""      *' "\n"
      
@@ -594,8 +596,10 @@ def autoconfigure_ppp(device, speed):
 
 
 ENABLE_SPEED_DETECTION = (
-    True
+    False
 )  # Set this to true if you want to use wvdialconf for device detection
+   # Kept False so we never scan/poke devices on ttyACM0;
+   # the modem is pinned to /dev/dreampi-modem by udev (USB 0572:1340).
 
 
 def detect_device_and_speed():
@@ -605,7 +609,7 @@ def detect_device_and_speed():
         # By default we don't detect the speed or device as it's flakey in later
         # Pi kernels. But it might be necessary for some people so that functionality
         # can be enabled by setting the flag above to True
-        return ("/dev/ttyACM0", MAX_SPEED)
+        return ("/dev/dreampi-modem", MAX_SPEED)
 
     command = ["wvdialconf", "/dev/null"]
 
@@ -878,7 +882,7 @@ class Modem(object):
             final_command = ("%s\r\n" % command).encode() 
 
         self._serial.write(final_command)
-        logger.info('Command: %s' % command.decode())
+        logger.info('Command: %s' % final_command.decode().strip())
 
         start = time.time()
         line = b""
@@ -1077,8 +1081,9 @@ def process():
 
             dcnow.go_online(dreamcast_ip)
             
-            for line in sh.tail("-f", "/var/log/messages", "-n", "1", _iter=True):
-                if "pppd" in line and "Exit" in line:#wait for pppd to execute the ip-down script
+            # Trixie has no /var/log/messages (journald, no rsyslog) -> follow pppd's journal.
+            for line in sh.journalctl("-f", "-n", "0", "-t", "pppd", "-o", "cat", _iter=True):
+                if "Exit" in line:  # pppd logged its exit -> the DC hung up
                     logger.info("Detected modem hang up, going back to listening")
                     break
             

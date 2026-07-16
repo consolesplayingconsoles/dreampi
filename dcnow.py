@@ -5,8 +5,8 @@ import os
 import json
 import time
 import logging
-import urllib
-import urllib2
+import urllib.parse
+import urllib.request
 import sh
 
 from hashlib import sha256
@@ -25,7 +25,7 @@ gameloft = False
 
 def scan_mac_address():
     mac = get_mac()
-    return sha256(':'.join(("%012X" % mac)[i:i+2] for i in range(0, 12, 2))).hexdigest()
+    return sha256((':'.join(("%012X" % mac)[i:i+2] for i in range(0, 12, 2))).encode("utf-8")).hexdigest()
 
 class DreamcastNowThread(threading.Thread):
     def __init__(self, service):
@@ -38,14 +38,15 @@ class DreamcastNowThread(threading.Thread):
             if not self._service._enabled:
                 return
             global gameloft
-            lines = [ x for x in sh.tail("/var/log/syslog", "-n", "15", _iter=True) ]
+            # No /var/log/syslog on trixie -> read dnsmasq's query log from journald.
+            lines = [ x for x in sh.journalctl("-t", "dnsmasq", "-n", "15", "-o", "cat", _iter=True) ]
             dns_query = None
             for line in lines[::-1]:
                 if "query[A]" in line:
                     # We did a DNS lookup, what was it?
                     remainder = line[line.find("query[A]") + len("query[A]"):].strip()
                     domain = remainder.split(" ", 1)[0].strip()
-                    dns_query = sha256(domain).hexdigest()
+                    dns_query = sha256(domain.encode("utf-8")).hexdigest()
                     
                     #Send monaco/pod/speed just once - Begin
                     if gameloft and "gameloft" in domain: ## already sent, do not send again.
@@ -70,9 +71,9 @@ class DreamcastNowThread(threading.Thread):
             if dns_query:
                 data["dns_query"] = dns_query
 
-            data = urllib.urlencode(data)
-            req = urllib2.Request(API_ROOT + UPDATE_END_POINT.format(mac_address=mac_address), data, header)
-            urllib2.urlopen(req) # Send POST update
+            data = urllib.parse.urlencode(data).encode("utf-8")
+            req = urllib.request.Request(API_ROOT + UPDATE_END_POINT.format(mac_address=mac_address), data, header)
+            urllib.request.urlopen(req) # Send POST update
 
         while self._running:
             try:
